@@ -265,6 +265,7 @@ Dependabot PRs, `dependabot-auto-merge.yml`.
 
 ## Ownership and security
 
-- **Owner:** `architecture-platform` (see `CODEOWNERS`).
+- `agent.yaml` lists `architecture-platform` as the owner. GitHub requests
+  advisory review from `@Mindburn-Labs/admins`.
 - **Dependencies:** Dependabot (`.github/dependabot.yml`) keeps the pinned action SHAs current.
 - **Security disclosures:** see [SECURITY.md](SECURITY.md) — report privately to `security@mindburn.org`.
