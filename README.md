@@ -103,7 +103,7 @@ raise the caller's token permissions.
 
 | Input / secret | Default | Meaning |
 | --- | --- | --- |
-| `check-runner` | `ubuntu-latest` | Hosted Ubuntu runner for `make check`: `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04`. Unsupported values fail on a hosted runner before checkout; they cannot select a custom or self-hosted runner. Other jobs and required gates are unchanged. |
+| `check-runner` | `ubuntu-latest` | Runner for `make check`. All callers can select `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04`. The private Control Plane and Console repositories can select `mindburn-qa-build` on pushes to `main`. Unsupported or unauthorized selections fail before checkout. |
 | `check-timeout-minutes` | `60` | Maximum duration of the `make check` job, including setup and extra commands. Available from `v2.0.8`; callers with measured longer gates can pass a larger positive integer. Required checks and cancellation handling are unchanged. |
 | `setup-commands` | `''` | Shell run after toolchain setup, before `make check` (for example `npm ci`). |
 | `extra-commands` | `''` | Shell run after `make check`, in the same job. |
