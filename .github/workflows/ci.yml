@@ -44,7 +44,9 @@ on:
   workflow_call:
     inputs:
       check-runner:
-        description: Hosted runner for make check; ubuntu-latest, ubuntu-24.04 or ubuntu-22.04.
+        description: >-
+          Runner for make check. Use ubuntu-latest, ubuntu-24.04 or ubuntu-22.04.
+          mindburn-qa-build is available to private Control Plane and Console pushes to main.
         type: string
         default: ubuntu-latest
       check-timeout-minutes:
@@ -86,7 +88,19 @@ defaults:
 jobs:
   check:
     name: ${{ inputs.check-shards > 1 && format('make check ({0}/{1})', matrix.shard, inputs.check-shards) || 'make check' }}
-    runs-on: ${{ inputs.check-runner == 'ubuntu-24.04' && 'ubuntu-24.04' || inputs.check-runner == 'ubuntu-22.04' && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    # Limit allocation to the two private publishers. GitHub compares ref
+    # strings without case, so the first step checks the exact ref again.
+    runs-on: >-
+      ${{ inputs.check-runner == 'mindburn-qa-build'
+          && github.event.repository.private == true
+          && github.event_name == 'push'
+          && github.ref == 'refs/heads/main'
+          && (github.repository == 'Mindburn-Labs/svc-helm-control-plane'
+              || github.repository == 'Mindburn-Labs/app-helm-console')
+          && 'mindburn-qa-build'
+          || inputs.check-runner == 'ubuntu-24.04' && 'ubuntu-24.04'
+          || inputs.check-runner == 'ubuntu-22.04' && 'ubuntu-22.04'
+          || 'ubuntu-latest' }}
     timeout-minutes: ${{ inputs.check-timeout-minutes }}
     strategy:
       # Every shard reports, so one run names every failing part.
@@ -97,14 +111,26 @@ jobs:
     env:
       CHECK_SHARD: ${{ inputs.check-shards > 1 && format('{0}/{1}', matrix.shard, inputs.check-shards) || '' }}
     steps:
-      - name: Validate hosted check runner
+      - name: Validate check runner
         env:
           CHECK_RUNNER: ${{ inputs.check-runner }}
           CHECK_SHARDS: ${{ inputs.check-shards }}
+          EXECUTION_ENVIRONMENT: ${{ runner.environment }}
+          EXECUTION_OS: ${{ runner.os }}
+          EXECUTION_ARCH: ${{ runner.arch }}
         run: |
           case "${CHECK_RUNNER}" in
             ubuntu-latest|ubuntu-24.04|ubuntu-22.04) ;;
-            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04 or ubuntu-22.04"; exit 1 ;;
+            mindburn-qa-build)
+              if [ "${EXECUTION_ENVIRONMENT}:${EXECUTION_OS}:${EXECUTION_ARCH}" != self-hosted:Linux:ARM64 ] ||
+                 [ "${GITHUB_EVENT_NAME}:${GITHUB_REF}" != push:refs/heads/main ] ||
+                 { [ "${GITHUB_REPOSITORY}" != Mindburn-Labs/svc-helm-control-plane ] &&
+                   [ "${GITHUB_REPOSITORY}" != Mindburn-Labs/app-helm-console ]; }; then
+                echo "::error::check-runner mindburn-qa-build requires the private main-push ARM64 runner"
+                exit 1
+              fi
+              ;;
+            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04, ubuntu-22.04 or mindburn-qa-build"; exit 1 ;;
           esac
           case "${CHECK_SHARDS}" in
             1|2|3|4|5|6|7|8) ;;

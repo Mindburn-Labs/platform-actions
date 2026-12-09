@@ -19,8 +19,8 @@ from pathlib import Path
 from workflow_fixtures import WORKFLOWS, git, outputs, run_bash, step_script
 
 
-class HostedCheckRunnerTest(unittest.TestCase):
-    SCRIPT = step_script("ci.yml", "Validate hosted check runner")
+class CheckRunnerTest(unittest.TestCase):
+    SCRIPT = step_script("ci.yml", "Validate check runner")
 
     def test_supported_hosted_runners_are_accepted(self) -> None:
         for runner in ("ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04"):
@@ -41,21 +41,57 @@ class HostedCheckRunnerTest(unittest.TestCase):
                 self.assertIn("::error::check-runner", result.stdout)
                 self.assertFalse((Path(tmp) / "runner-injection").exists())
 
-    def test_runner_allocation_uses_only_fixed_hosted_labels(self) -> None:
+    def test_private_runner_validates_platform_and_exact_caller_before_checkout(self) -> None:
+        eligible = {
+            "CHECK_RUNNER": "mindburn-qa-build",
+            "CHECK_SHARDS": "1",
+            "EXECUTION_ENVIRONMENT": "self-hosted",
+            "EXECUTION_OS": "Linux",
+            "EXECUTION_ARCH": "ARM64",
+            "GITHUB_EVENT_NAME": "push",
+            "GITHUB_REF": "refs/heads/main",
+            "GITHUB_REPOSITORY": "Mindburn-Labs/svc-helm-control-plane",
+        }
+        for changes, expected in (
+            ({}, 0),
+            ({"GITHUB_REPOSITORY": "Mindburn-Labs/app-helm-console"}, 0),
+            ({"EXECUTION_ENVIRONMENT": "github-hosted"}, 1),
+            ({"EXECUTION_ARCH": "X64"}, 1),
+            ({"EXECUTION_OS": "macOS"}, 1),
+            ({"GITHUB_REF": "refs/heads/Main"}, 1),
+            ({"GITHUB_REF": "refs/heads/MAIN"}, 1),
+            ({"GITHUB_EVENT_NAME": "pull_request_target"}, 1),
+            ({"GITHUB_EVENT_NAME": "merge_group"}, 1),
+            ({"GITHUB_REPOSITORY": "fork/svc-helm-control-plane"}, 1),
+            ({"GITHUB_REPOSITORY": "Mindburn-Labs/app-helm-admin"}, 1),
+        ):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as tmp:
+                result = run_bash(self.SCRIPT, Path(tmp), eligible | changes)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_runner_allocation_limits_private_runner_to_two_private_main_pushes(self) -> None:
         workflow = (WORKFLOWS / "ci.yml").read_text()
         check = workflow.split("  check:\n", 1)[1].split("    steps:\n", 1)[0]
-        selection = re.search(r"    runs-on: (.+)", check).group(1)
-        self.assertEqual(selection, "${{ inputs.check-runner == 'ubuntu-24.04' && 'ubuntu-24.04' || inputs.check-runner == 'ubuntu-22.04' && 'ubuntu-22.04' || 'ubuntu-latest' }}")
+        selection = check.split("    runs-on: >-\n", 1)[1].split("    timeout-minutes:", 1)[0]
+        self.assertEqual(" ".join(selection.split()), (
+            "${{ inputs.check-runner == 'mindburn-qa-build'"
+            " && github.event.repository.private == true"
+            " && github.event_name == 'push' && github.ref == 'refs/heads/main'"
+            " && (github.repository == 'Mindburn-Labs/svc-helm-control-plane'"
+            " || github.repository == 'Mindburn-Labs/app-helm-console') && 'mindburn-qa-build'"
+            " || inputs.check-runner == 'ubuntu-24.04' && 'ubuntu-24.04'"
+            " || inputs.check-runner == 'ubuntu-22.04' && 'ubuntu-22.04' || 'ubuntu-latest' }}"
+        ))
 
     def test_runner_validation_is_the_first_step(self) -> None:
         workflow = (WORKFLOWS / "ci.yml").read_text()
         check = workflow.split("  check:\n", 1)[1]
         steps = check.split("    steps:\n", 1)[1]
-        self.assertTrue(steps.lstrip().startswith("- name: Validate hosted check runner\n"))
+        self.assertTrue(steps.lstrip().startswith("- name: Validate check runner\n"))
 
 
 class CheckShardsTest(unittest.TestCase):
-    SCRIPT = step_script("ci.yml", "Validate hosted check runner")
+    SCRIPT = step_script("ci.yml", "Validate check runner")
     WORKFLOW = (WORKFLOWS / "ci.yml").read_text()
     CHECK = WORKFLOW.split("  check:\n", 1)[1].split("    steps:\n", 1)[0]
 
