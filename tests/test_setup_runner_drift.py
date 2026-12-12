@@ -56,7 +56,10 @@ class SetupRunnerDriftTest(unittest.TestCase):
         # The workflow knows the requested runner; the action can only see the runner's name.
         self.assertEqual(len(inlined), 2)
         for copy in inlined:
-            self.assertEqual(copy, ("inputs.check-runner == 'mindburn-ci'", script))
+            self.assertEqual(copy, (
+                "contains(fromJSON('[\"mindburn-ci\",\"mindburn-ci-arm64\",\"mindburn-ci-amd64\"]'), inputs.check-runner)",
+                script,
+            ))
 
     def test_the_step_follows_runner_validation_in_make_check(self) -> None:
         check = WORKFLOW.read_text(encoding="utf-8").split("  check:\n", 1)[1].split("\n  release-readiness:\n", 1)[0]

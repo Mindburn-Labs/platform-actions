@@ -40,8 +40,9 @@ on:
         required: true
       runner:
         description: >-
-          Runner for the gate job: ubuntu-latest, or mindburn-ci for a private
-          Mindburn-Labs repository whose lanes run on the self-hosted scale set.
+          Runner for the gate job: ubuntu-latest, or mindburn-ci-arm64 or
+          mindburn-ci-amd64 for a private Mindburn-Labs repository whose lanes run on
+          a self-hosted scale set. mindburn-ci selects mindburn-ci-arm64.
         type: string
         default: ubuntu-latest
 
@@ -53,7 +54,7 @@ defaults:
 
 jobs:
   gate:
-    runs-on: ${{ inputs.runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.runner) && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && (inputs.runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Validate gate runner
@@ -64,14 +65,14 @@ jobs:
         run: |
           case "${GATE_RUNNER}" in
             ubuntu-latest) ;;
-            mindburn-ci)
+            mindburn-ci|mindburn-ci-arm64|mindburn-ci-amd64)
               if [ "${EXECUTION_ENVIRONMENT}" != self-hosted ] || [ "${REPOSITORY_PRIVATE}" != true ] ||
                  [ "${GITHUB_REPOSITORY%%/*}" != Mindburn-Labs ]; then
-                echo "::error::runner mindburn-ci requires a private Mindburn-Labs repository on the scale set"
+                echo "::error::runner ${GATE_RUNNER} requires a private Mindburn-Labs repository on the scale set"
                 exit 1
               fi
               ;;
-            *) echo "::error::runner must be ubuntu-latest or mindburn-ci"; exit 1 ;;
+            *) echo "::error::runner must be ubuntu-latest, mindburn-ci-arm64 or mindburn-ci-amd64"; exit 1 ;;
           esac
 
       - name: Require success from every needed job
