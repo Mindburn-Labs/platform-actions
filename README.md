@@ -103,12 +103,53 @@ raise the caller's token permissions.
 
 | Input / secret | Default | Meaning |
 | --- | --- | --- |
-| `check-runner` | `ubuntu-latest` | Runner for `make check`. All callers can select `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04`. The private Control Plane and Console repositories can select `mindburn-qa-build` on pushes to `main`. Unsupported or unauthorized selections fail before checkout. |
+| `check-runner` | `ubuntu-latest` | Runner for `make check`. All callers can select `ubuntu-latest`, `ubuntu-24.04` or `ubuntu-22.04`. The private Control Plane and Console repositories can select `mindburn-qa-build` on pushes to `main`. Private Mindburn-Labs repositories can select `mindburn-ci` (from `v2.3.0`), which moves every job of the workflow to the self-hosted scale set; see below. Unsupported or unauthorized selections fail before checkout. |
 | `check-timeout-minutes` | `60` | Maximum duration of the `make check` job, including setup and extra commands. Available from `v2.0.8`; callers with measured longer gates can pass a larger positive integer. Required checks and cancellation handling are unchanged. |
 | `setup-commands` | `''` | Shell run after toolchain setup, before `make check` (for example `npm ci`). |
 | `extra-commands` | `''` | Shell run after `make check`, in the same job. |
 | `check-shards` | `1` | Number of parallel `make check` jobs, 1 to 8. Each job exports `CHECK_SHARD=<i>/<N>` to the setup commands, `make check` and the extra commands, and the repository's Makefile runs its i-th part. `gate` needs every shard. A Makefile that ignores `CHECK_SHARD` runs the whole gate N times, so nothing is dropped by default. Available from `v2.2.0`. |
 | secret `MINDBURN_ORG_READ_TOKEN` | none | Reads sibling Go repositories when needed. GitOps promotion readiness also needs read access to `helm-rollout-evidence` and the named producer Actions runs/artifacts. |
+
+#### The self-hosted scale set: `mindburn-ci`
+
+`check-runner: mindburn-ci` runs `make check`, the dependency scan, release
+readiness and the gate on the organization's Actions Runner Controller scale
+set instead of hosted runners. Available from `v2.3.0` to private
+Mindburn-Labs repositories on `pull_request`, `push`, `merge_group` and
+`workflow_dispatch`; a public or foreign caller is refused before checkout.
+
+A job there is one unprivileged arm64 pod (Ubuntu 24.04, passwordless sudo),
+fresh for every job. It has no Docker daemon: `docker`, testcontainers,
+`container:` and `services:` do not work, so jobs that need them stay on hosted
+runners. The image carries few build tools; the workflow installs the usual
+ones (`make`, a C toolchain, `gh`, `ruby`, `zstd`, `zip`, `rsync`) before
+checkout. Keep the choice in a repository variable so that a repository moves
+without a code change:
+
+```yaml
+jobs:
+  check:
+    permissions: {contents: read, actions: read, pull-requests: read}
+    uses: Mindburn-Labs/platform-actions/.github/workflows/ci.yml@v2.3.0
+    with:
+      check-runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+  browser-lane:
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: Mindburn-Labs/platform-actions/.github/actions/setup-runner@v2.3.0
+      - ...
+  ci:
+    needs: [check, browser-lane]
+    if: always()
+    uses: Mindburn-Labs/platform-actions/.github/workflows/gate.yml@v2.3.0
+    with:
+      results: ${{ toJSON(needs) }}
+      runner: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+```
+
+`setup-runner` is the same tool installation for a caller's own job: a no-op
+on hosted runners and wherever the tools are already present. `gate.yml`
+takes `runner` (`ubuntu-latest` or `mindburn-ci`) from `v2.3.0`.
 
 #### Lanes beside `make check`: `gate.yml`
 

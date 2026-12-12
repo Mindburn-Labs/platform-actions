@@ -36,6 +36,11 @@
 # A caller whose gate also covers its own lanes runs them beside `make check`
 # and calls gate.yml for `ci / gate`; see that file.
 #
+# `check-runner: mindburn-ci` moves every job of this workflow to the
+# organization's self-hosted arm64 runner scale set. It is for private
+# Mindburn-Labs repositories only; anything else is refused before checkout.
+# A job there is one unprivileged pod without a Docker daemon.
+#
 # Scripts are inline on purpose: a reusable workflow checks out the CALLER, so
 # it cannot read helper files from this repository.
 name: CI v2
@@ -47,6 +52,8 @@ on:
         description: >-
           Runner for make check. Use ubuntu-latest, ubuntu-24.04 or ubuntu-22.04.
           mindburn-qa-build is available to private Control Plane and Console pushes to main.
+          mindburn-ci runs every job of this workflow on the self-hosted arm64 scale set
+          and is available to private Mindburn-Labs repositories.
         type: string
         default: ubuntu-latest
       check-timeout-minutes:
@@ -90,8 +97,13 @@ jobs:
     name: ${{ inputs.check-shards > 1 && format('make check ({0}/{1})', matrix.shard, inputs.check-shards) || 'make check' }}
     # Limit allocation to the two private publishers. GitHub compares ref
     # strings without case, so the first step checks the exact ref again.
+    # mindburn-ci is allocated to private repositories of this organization.
     runs-on: >-
-      ${{ inputs.check-runner == 'mindburn-qa-build'
+      ${{ inputs.check-runner == 'mindburn-ci'
+          && github.event.repository.private == true
+          && github.repository_owner == 'Mindburn-Labs'
+          && 'mindburn-ci'
+          || inputs.check-runner == 'mindburn-qa-build'
           && github.event.repository.private == true
           && github.event_name == 'push'
           && github.ref == 'refs/heads/main'
@@ -115,6 +127,7 @@ jobs:
         env:
           CHECK_RUNNER: ${{ inputs.check-runner }}
           CHECK_SHARDS: ${{ inputs.check-shards }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
           EXECUTION_ENVIRONMENT: ${{ runner.environment }}
           EXECUTION_OS: ${{ runner.os }}
           EXECUTION_ARCH: ${{ runner.arch }}
@@ -130,12 +143,38 @@ jobs:
                 exit 1
               fi
               ;;
-            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04, ubuntu-22.04 or mindburn-qa-build"; exit 1 ;;
+            mindburn-ci)
+              if [ "${EXECUTION_ENVIRONMENT}:${EXECUTION_OS}:${EXECUTION_ARCH}" != self-hosted:Linux:ARM64 ] ||
+                 [ "${REPOSITORY_PRIVATE}" != true ] ||
+                 [ "${GITHUB_REPOSITORY%%/*}" != Mindburn-Labs ]; then
+                echo "::error::check-runner mindburn-ci requires a private Mindburn-Labs repository on the ARM64 scale set"
+                exit 1
+              fi
+              case "${GITHUB_EVENT_NAME}" in
+                pull_request|push|merge_group|workflow_dispatch) ;;
+                *) echo "::error::check-runner mindburn-ci does not run ${GITHUB_EVENT_NAME} events"; exit 1 ;;
+              esac
+              ;;
+            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04, ubuntu-22.04, mindburn-qa-build or mindburn-ci"; exit 1 ;;
           esac
           case "${CHECK_SHARDS}" in
             1|2|3|4|5|6|7|8) ;;
             *) echo "::error::check-shards must be a whole number from 1 to 8"; exit 1 ;;
           esac
+
+      # The scale set's image carries few of the tools a hosted image has.
+      # Same script as .github/actions/setup-runner; a test keeps them equal.
+      - name: Prepare the self-hosted runner
+        if: inputs.check-runner == 'mindburn-ci'
+        run: |
+          missing=0
+          for tool in gcc gh make rsync ruby wget xz zip zstd; do
+            command -v "${tool}" >/dev/null || missing=1
+          done
+          [[ "${missing}" -eq 1 ]] || exit 0
+          sudo apt-get update --quiet
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            build-essential gh make rsync ruby wget xz-utils zip zstd
 
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -362,9 +401,23 @@ jobs:
     if: >-
       github.repository == 'Mindburn-Labs/gitops-platform' &&
       (github.event_name == 'merge_group' || github.event_name == 'pull_request')
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
+      # The scale set's image carries few of the tools a hosted image has.
+      # Same script as .github/actions/setup-runner; a test keeps them equal.
+      - name: Prepare the self-hosted runner
+        if: inputs.check-runner == 'mindburn-ci'
+        run: |
+          missing=0
+          for tool in gcc gh make rsync ruby wget xz zip zstd; do
+            command -v "${tool}" >/dev/null || missing=1
+          done
+          [[ "${missing}" -eq 1 ]] || exit 0
+          sudo apt-get update --quiet
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+            build-essential gh make rsync ruby wget xz-utils zip zstd
+
       - name: Resolve actual default-main operation policy
         id: policy
         env:
@@ -731,12 +784,13 @@ jobs:
   dependency-scan:
     name: dependency scan
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       OSV_SCANNER_VERSION: v2.6.0
-      OSV_SCANNER_SHA256: ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108
+      OSV_SCANNER_SHA256_AMD64: ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108
+      OSV_SCANNER_SHA256_ARM64: 2c71403eb443d05891c4f268c3ad771cf4f16e5443463fd7851ef8f454d3c7e4
     steps:
       - name: Check out the change
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -753,12 +807,17 @@ jobs:
 
       - name: Install osv-scanner
         run: |
+          case "${RUNNER_ARCH}" in
+            X64) arch=amd64 sha256="${OSV_SCANNER_SHA256_AMD64}" ;;
+            ARM64) arch=arm64 sha256="${OSV_SCANNER_SHA256_ARM64}" ;;
+            *) echo "::error::no pinned osv-scanner for runner architecture ${RUNNER_ARCH}"; exit 1 ;;
+          esac
           bin="${RUNNER_TEMP}/bin"
           mkdir -p "${bin}"
           curl --fail --silent --show-error --location --retry 3 --proto '=https' \
             --output "${bin}/osv-scanner" \
-            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
-          echo "${OSV_SCANNER_SHA256}  ${bin}/osv-scanner" | sha256sum --check --strict
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_${arch}"
+          echo "${sha256}  ${bin}/osv-scanner" | sha256sum --check --strict
           chmod +x "${bin}/osv-scanner"
           echo "${bin}" >>"${GITHUB_PATH}"
 
@@ -813,7 +872,7 @@ jobs:
   gate:
     if: always()
     needs: [check, dependency-scan, release-readiness]
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require success with explicit skip policy
