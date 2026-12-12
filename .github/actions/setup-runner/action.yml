@@ -1,0 +1,27 @@
+# First step of a caller's own job that may run on the `mindburn-ci` runner
+# scale set:
+#
+#   steps:
+#     - uses: Mindburn-Labs/platform-actions/.github/actions/setup-runner@<tag>
+#
+# The scale set's image carries few of the tools a hosted image has. This
+# installs the missing ones with apt. It does nothing on GitHub-hosted runners,
+# on other self-hosted runners, or once the image already has the tools.
+# ci.yml inlines the same script; tests/test_setup_runner_drift.py keeps them equal.
+name: Prepare the self-hosted runner
+description: Install the base build tools on the mindburn-ci runner scale set; a no-op elsewhere.
+runs:
+  using: composite
+  steps:
+    - name: Prepare the self-hosted runner
+      if: runner.environment == 'self-hosted' && startsWith(runner.name, 'mindburn-ci-')
+      shell: bash
+      run: |
+        missing=0
+        for tool in gcc gh make rsync ruby wget xz zip zstd; do
+          command -v "${tool}" >/dev/null || missing=1
+        done
+        [[ "${missing}" -eq 1 ]] || exit 0
+        sudo apt-get update --quiet
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+          build-essential gh make rsync ruby wget xz-utils zip zstd

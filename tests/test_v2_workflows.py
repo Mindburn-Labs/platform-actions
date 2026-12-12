@@ -74,7 +74,10 @@ class CheckRunnerTest(unittest.TestCase):
         check = workflow.split("  check:\n", 1)[1].split("    steps:\n", 1)[0]
         selection = check.split("    runs-on: >-\n", 1)[1].split("    timeout-minutes:", 1)[0]
         self.assertEqual(" ".join(selection.split()), (
-            "${{ inputs.check-runner == 'mindburn-qa-build'"
+            "${{ inputs.check-runner == 'mindburn-ci'"
+            " && github.event.repository.private == true"
+            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci'"
+            " || inputs.check-runner == 'mindburn-qa-build'"
             " && github.event.repository.private == true"
             " && github.event_name == 'push' && github.ref == 'refs/heads/main'"
             " && (github.repository == 'Mindburn-Labs/svc-helm-control-plane'"
@@ -82,6 +85,63 @@ class CheckRunnerTest(unittest.TestCase):
             " || inputs.check-runner == 'ubuntu-24.04' && 'ubuntu-24.04'"
             " || inputs.check-runner == 'ubuntu-22.04' && 'ubuntu-22.04' || 'ubuntu-latest' }}"
         ))
+
+    def test_scale_set_runner_validates_platform_visibility_owner_and_event(self) -> None:
+        eligible = {
+            "CHECK_RUNNER": "mindburn-ci",
+            "CHECK_SHARDS": "1",
+            "EXECUTION_ENVIRONMENT": "self-hosted",
+            "EXECUTION_OS": "Linux",
+            "EXECUTION_ARCH": "ARM64",
+            "REPOSITORY_PRIVATE": "true",
+            "GITHUB_EVENT_NAME": "pull_request",
+            "GITHUB_REPOSITORY": "Mindburn-Labs/app-mindburn-web",
+        }
+        for changes, expected in (
+            ({}, 0),
+            ({"GITHUB_EVENT_NAME": "push"}, 0),
+            ({"GITHUB_EVENT_NAME": "merge_group"}, 0),
+            ({"GITHUB_EVENT_NAME": "workflow_dispatch"}, 0),
+            ({"GITHUB_REPOSITORY": "Mindburn-Labs/gitops-platform"}, 0),
+            # A public caller resolves to a hosted runner and must stop here.
+            ({"EXECUTION_ENVIRONMENT": "github-hosted", "EXECUTION_ARCH": "X64", "REPOSITORY_PRIVATE": "false"}, 1),
+            ({"REPOSITORY_PRIVATE": "false"}, 1),
+            ({"REPOSITORY_PRIVATE": ""}, 1),
+            ({"EXECUTION_ARCH": "X64"}, 1),
+            ({"EXECUTION_OS": "macOS"}, 1),
+            ({"GITHUB_REPOSITORY": "fork/app-mindburn-web"}, 1),
+            ({"GITHUB_REPOSITORY": "Mindburn-Labs-evil/app-mindburn-web"}, 1),
+            ({"GITHUB_EVENT_NAME": "pull_request_target"}, 1),
+            ({"GITHUB_EVENT_NAME": "schedule"}, 1),
+        ):
+            with self.subTest(changes=changes), tempfile.TemporaryDirectory() as tmp:
+                result = run_bash(self.SCRIPT, Path(tmp), eligible | changes)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_scale_set_selection_moves_every_job_of_the_workflow(self) -> None:
+        workflow = (WORKFLOWS / "ci.yml").read_text()
+        light = (
+            "    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true"
+            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}\n"
+        )
+        for job in ("release-readiness", "dependency-scan", "gate"):
+            with self.subTest(job=job):
+                body = workflow.split(f"\n  {job}:\n", 1)[1].split("    steps:\n", 1)[0]
+                self.assertIn(light, body)
+        self.assertEqual(workflow.count("runs-on:"), 4)
+
+    def test_dependency_scan_pins_the_scanner_for_both_architectures(self) -> None:
+        workflow = (WORKFLOWS / "ci.yml").read_text()
+        script = step_script("ci.yml", "Install osv-scanner")
+        self.assertIn('X64) arch=amd64 sha256="${OSV_SCANNER_SHA256_AMD64}" ;;', script)
+        self.assertIn('ARM64) arch=arm64 sha256="${OSV_SCANNER_SHA256_ARM64}" ;;', script)
+        self.assertIn('echo "${sha256}  ${bin}/osv-scanner" | sha256sum --check --strict', script)
+        for name in ("OSV_SCANNER_SHA256_AMD64", "OSV_SCANNER_SHA256_ARM64"):
+            self.assertRegex(workflow, rf"\n      {name}: [0-9a-f]{{64}}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            result = run_bash(script, Path(tmp), {"RUNNER_ARCH": "ARM", "RUNNER_TEMP": tmp})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("::error::no pinned osv-scanner", result.stdout)
 
     def test_runner_validation_is_the_first_step(self) -> None:
         workflow = (WORKFLOWS / "ci.yml").read_text()
@@ -506,8 +566,38 @@ class LaneGateTest(unittest.TestCase):
     def test_gate_job_reports_as_gate_and_holds_no_token_permission(self) -> None:
         workflow = (WORKFLOWS / "gate.yml").read_text()
         self.assertIn("\npermissions: {}\n", workflow)
-        self.assertIn("\njobs:\n  gate:\n    runs-on: ubuntu-latest\n", workflow)
+        self.assertIn(
+            "\njobs:\n  gate:\n    runs-on: ${{ inputs.runner == 'mindburn-ci' && github.event.repository.private == true"
+            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}\n",
+            workflow,
+        )
         self.assertIn("        required: true\n", workflow)
+
+    def test_gate_runner_is_validated_before_the_results(self) -> None:
+        workflow = (WORKFLOWS / "gate.yml").read_text()
+        steps = workflow.split("    steps:\n", 1)[1]
+        self.assertTrue(steps.lstrip().startswith("- name: Validate gate runner\n"))
+        script = step_script("gate.yml", "Validate gate runner")
+        scale_set = {
+            "GATE_RUNNER": "mindburn-ci",
+            "EXECUTION_ENVIRONMENT": "self-hosted",
+            "REPOSITORY_PRIVATE": "true",
+            "GITHUB_REPOSITORY": "Mindburn-Labs/app-helm-console",
+        }
+        for env, expected in (
+            ({"GATE_RUNNER": "ubuntu-latest"}, 0),
+            (scale_set, 0),
+            (scale_set | {"EXECUTION_ENVIRONMENT": "github-hosted"}, 1),
+            (scale_set | {"REPOSITORY_PRIVATE": "false"}, 1),
+            (scale_set | {"GITHUB_REPOSITORY": "fork/app-helm-console"}, 1),
+            ({"GATE_RUNNER": "self-hosted"}, 1),
+            ({"GATE_RUNNER": ""}, 1),
+            ({"GATE_RUNNER": "ubuntu-latest; touch runner-injection"}, 1),
+        ):
+            with self.subTest(env=env), tempfile.TemporaryDirectory() as tmp:
+                result = run_bash(script, Path(tmp), env)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertFalse((Path(tmp) / "runner-injection").exists())
 
     def test_ci_workflow_gate_is_unchanged_by_lanes(self) -> None:
         self.assertNotIn("upstream", (WORKFLOWS / "ci.yml").read_text().lower())

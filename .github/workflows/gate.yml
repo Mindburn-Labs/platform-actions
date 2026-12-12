@@ -38,6 +38,12 @@ on:
         description: "`toJSON(needs)` of the caller job."
         type: string
         required: true
+      runner:
+        description: >-
+          Runner for the gate job: ubuntu-latest, or mindburn-ci for a private
+          Mindburn-Labs repository whose lanes run on the self-hosted scale set.
+        type: string
+        default: ubuntu-latest
 
 permissions: {}
 
@@ -47,9 +53,27 @@ defaults:
 
 jobs:
   gate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
+      - name: Validate gate runner
+        env:
+          GATE_RUNNER: ${{ inputs.runner }}
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+          EXECUTION_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          case "${GATE_RUNNER}" in
+            ubuntu-latest) ;;
+            mindburn-ci)
+              if [ "${EXECUTION_ENVIRONMENT}" != self-hosted ] || [ "${REPOSITORY_PRIVATE}" != true ] ||
+                 [ "${GITHUB_REPOSITORY%%/*}" != Mindburn-Labs ]; then
+                echo "::error::runner mindburn-ci requires a private Mindburn-Labs repository on the scale set"
+                exit 1
+              fi
+              ;;
+            *) echo "::error::runner must be ubuntu-latest or mindburn-ci"; exit 1 ;;
+          esac
+
       - name: Require success from every needed job
         env:
           RESULTS: ${{ inputs.results }}
