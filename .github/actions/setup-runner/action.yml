@@ -1,5 +1,5 @@
-# First step of a caller's own job that may run on the `mindburn-ci` runner
-# scale set:
+# First step of a caller's own job that may run on a `mindburn-ci-*` runner
+# scale set (`mindburn-ci-arm64`, `mindburn-ci-amd64`):
 #
 #   steps:
 #     - uses: Mindburn-Labs/platform-actions/.github/actions/setup-runner@<tag>
@@ -9,7 +9,7 @@
 # on other self-hosted runners, or once the image already has the tools.
 # ci.yml inlines the same script; tests/test_setup_runner_drift.py keeps them equal.
 name: Prepare the self-hosted runner
-description: Install the base build tools on the mindburn-ci runner scale set; a no-op elsewhere.
+description: Install the base build tools on a mindburn-ci runner scale set; a no-op elsewhere.
 runs:
   using: composite
   steps:

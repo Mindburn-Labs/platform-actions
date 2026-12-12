@@ -36,10 +36,12 @@
 # A caller whose gate also covers its own lanes runs them beside `make check`
 # and calls gate.yml for `ci / gate`; see that file.
 #
-# `check-runner: mindburn-ci` moves every job of this workflow to the
-# organization's self-hosted arm64 runner scale set. It is for private
-# Mindburn-Labs repositories only; anything else is refused before checkout.
-# A job there is one unprivileged pod without a Docker daemon.
+# `check-runner: mindburn-ci-arm64` or `mindburn-ci-amd64` moves every job of
+# this workflow to the organization's self-hosted runner scale set of that
+# architecture. `mindburn-ci` is the earlier name of the arm64 one and still
+# selects it. They are for private Mindburn-Labs repositories only; anything
+# else is refused before checkout. A job there is one unprivileged pod without
+# a Docker daemon.
 #
 # Scripts are inline on purpose: a reusable workflow checks out the CALLER, so
 # it cannot read helper files from this repository.
@@ -52,8 +54,9 @@ on:
         description: >-
           Runner for make check. Use ubuntu-latest, ubuntu-24.04 or ubuntu-22.04.
           mindburn-qa-build is available to private Control Plane and Console pushes to main.
-          mindburn-ci runs every job of this workflow on the self-hosted arm64 scale set
-          and is available to private Mindburn-Labs repositories.
+          mindburn-ci-arm64 and mindburn-ci-amd64 run every job of this workflow on the
+          self-hosted scale set of that architecture and are available to private
+          Mindburn-Labs repositories. mindburn-ci selects mindburn-ci-arm64.
         type: string
         default: ubuntu-latest
       check-timeout-minutes:
@@ -97,12 +100,12 @@ jobs:
     name: ${{ inputs.check-shards > 1 && format('make check ({0}/{1})', matrix.shard, inputs.check-shards) || 'make check' }}
     # Limit allocation to the two private publishers. GitHub compares ref
     # strings without case, so the first step checks the exact ref again.
-    # mindburn-ci is allocated to private repositories of this organization.
+    # The scale sets are allocated to private repositories of this organization.
     runs-on: >-
-      ${{ inputs.check-runner == 'mindburn-ci'
+      ${{ contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner)
           && github.event.repository.private == true
           && github.repository_owner == 'Mindburn-Labs'
-          && 'mindburn-ci'
+          && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64')
           || inputs.check-runner == 'mindburn-qa-build'
           && github.event.repository.private == true
           && github.event_name == 'push'
@@ -143,19 +146,21 @@ jobs:
                 exit 1
               fi
               ;;
-            mindburn-ci)
-              if [ "${EXECUTION_ENVIRONMENT}:${EXECUTION_OS}:${EXECUTION_ARCH}" != self-hosted:Linux:ARM64 ] ||
+            mindburn-ci|mindburn-ci-arm64|mindburn-ci-amd64)
+              arch=ARM64
+              if [ "${CHECK_RUNNER}" = mindburn-ci-amd64 ]; then arch=X64; fi
+              if [ "${EXECUTION_ENVIRONMENT}:${EXECUTION_OS}:${EXECUTION_ARCH}" != "self-hosted:Linux:${arch}" ] ||
                  [ "${REPOSITORY_PRIVATE}" != true ] ||
                  [ "${GITHUB_REPOSITORY%%/*}" != Mindburn-Labs ]; then
-                echo "::error::check-runner mindburn-ci requires a private Mindburn-Labs repository on the ARM64 scale set"
+                echo "::error::check-runner ${CHECK_RUNNER} requires a private Mindburn-Labs repository on the ${arch} scale set"
                 exit 1
               fi
               case "${GITHUB_EVENT_NAME}" in
                 pull_request|push|merge_group|workflow_dispatch) ;;
-                *) echo "::error::check-runner mindburn-ci does not run ${GITHUB_EVENT_NAME} events"; exit 1 ;;
+                *) echo "::error::check-runner ${CHECK_RUNNER} does not run ${GITHUB_EVENT_NAME} events"; exit 1 ;;
               esac
               ;;
-            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04, ubuntu-22.04, mindburn-qa-build or mindburn-ci"; exit 1 ;;
+            *) echo "::error::check-runner must be ubuntu-latest, ubuntu-24.04, ubuntu-22.04, mindburn-qa-build, mindburn-ci-arm64 or mindburn-ci-amd64"; exit 1 ;;
           esac
           case "${CHECK_SHARDS}" in
             1|2|3|4|5|6|7|8) ;;
@@ -165,7 +170,7 @@ jobs:
       # The scale set's image carries few of the tools a hosted image has.
       # Same script as .github/actions/setup-runner; a test keeps them equal.
       - name: Prepare the self-hosted runner
-        if: inputs.check-runner == 'mindburn-ci'
+        if: contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner)
         run: |
           missing=0
           for tool in gcc gh make rsync ruby wget xz zip zstd; do
@@ -401,13 +406,13 @@ jobs:
     if: >-
       github.repository == 'Mindburn-Labs/gitops-platform' &&
       (github.event_name == 'merge_group' || github.event_name == 'pull_request')
-    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner) && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64') || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       # The scale set's image carries few of the tools a hosted image has.
       # Same script as .github/actions/setup-runner; a test keeps them equal.
       - name: Prepare the self-hosted runner
-        if: inputs.check-runner == 'mindburn-ci'
+        if: contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner)
         run: |
           missing=0
           for tool in gcc gh make rsync ruby wget xz zip zstd; do
@@ -784,7 +789,7 @@ jobs:
   dependency-scan:
     name: dependency scan
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
-    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner) && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64') || 'ubuntu-latest' }}
     timeout-minutes: 15
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
@@ -872,7 +877,7 @@ jobs:
   gate:
     if: always()
     needs: [check, dependency-scan, release-readiness]
-    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}
+    runs-on: ${{ contains(fromJSON('["mindburn-ci","mindburn-ci-arm64","mindburn-ci-amd64"]'), inputs.check-runner) && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs' && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64') || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - name: Require success with explicit skip policy

@@ -74,9 +74,10 @@ class CheckRunnerTest(unittest.TestCase):
         check = workflow.split("  check:\n", 1)[1].split("    steps:\n", 1)[0]
         selection = check.split("    runs-on: >-\n", 1)[1].split("    timeout-minutes:", 1)[0]
         self.assertEqual(" ".join(selection.split()), (
-            "${{ inputs.check-runner == 'mindburn-ci'"
+            "${{ contains(fromJSON('[\"mindburn-ci\",\"mindburn-ci-arm64\",\"mindburn-ci-amd64\"]'), inputs.check-runner)"
             " && github.event.repository.private == true"
-            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci'"
+            " && github.repository_owner == 'Mindburn-Labs'"
+            " && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64')"
             " || inputs.check-runner == 'mindburn-qa-build'"
             " && github.event.repository.private == true"
             " && github.event_name == 'push' && github.ref == 'refs/heads/main'"
@@ -103,6 +104,13 @@ class CheckRunnerTest(unittest.TestCase):
             ({"GITHUB_EVENT_NAME": "merge_group"}, 0),
             ({"GITHUB_EVENT_NAME": "workflow_dispatch"}, 0),
             ({"GITHUB_REPOSITORY": "Mindburn-Labs/gitops-platform"}, 0),
+            ({"CHECK_RUNNER": "mindburn-ci-arm64"}, 0),
+            ({"CHECK_RUNNER": "mindburn-ci-amd64", "EXECUTION_ARCH": "X64"}, 0),
+            # Each name is bound to its architecture.
+            ({"CHECK_RUNNER": "mindburn-ci-amd64"}, 1),
+            ({"CHECK_RUNNER": "mindburn-ci-arm64", "EXECUTION_ARCH": "X64"}, 1),
+            ({"CHECK_RUNNER": "mindburn-ci-amd64", "EXECUTION_ARCH": "X64", "REPOSITORY_PRIVATE": "false"}, 1),
+            ({"CHECK_RUNNER": "mindburn-ci-riscv"}, 1),
             # A public caller resolves to a hosted runner and must stop here.
             ({"EXECUTION_ENVIRONMENT": "github-hosted", "EXECUTION_ARCH": "X64", "REPOSITORY_PRIVATE": "false"}, 1),
             ({"REPOSITORY_PRIVATE": "false"}, 1),
@@ -121,8 +129,10 @@ class CheckRunnerTest(unittest.TestCase):
     def test_scale_set_selection_moves_every_job_of_the_workflow(self) -> None:
         workflow = (WORKFLOWS / "ci.yml").read_text()
         light = (
-            "    runs-on: ${{ inputs.check-runner == 'mindburn-ci' && github.event.repository.private == true"
-            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}\n"
+            "    runs-on: ${{ contains(fromJSON('[\"mindburn-ci\",\"mindburn-ci-arm64\",\"mindburn-ci-amd64\"]'), inputs.check-runner)"
+            " && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs'"
+            " && (inputs.check-runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64')"
+            " || 'ubuntu-latest' }}\n"
         )
         for job in ("release-readiness", "dependency-scan", "gate"):
             with self.subTest(job=job):
@@ -567,8 +577,10 @@ class LaneGateTest(unittest.TestCase):
         workflow = (WORKFLOWS / "gate.yml").read_text()
         self.assertIn("\npermissions: {}\n", workflow)
         self.assertIn(
-            "\njobs:\n  gate:\n    runs-on: ${{ inputs.runner == 'mindburn-ci' && github.event.repository.private == true"
-            " && github.repository_owner == 'Mindburn-Labs' && 'mindburn-ci' || 'ubuntu-latest' }}\n",
+            "\njobs:\n  gate:\n    runs-on: ${{ contains(fromJSON('[\"mindburn-ci\",\"mindburn-ci-arm64\",\"mindburn-ci-amd64\"]'), inputs.runner)"
+            " && github.event.repository.private == true && github.repository_owner == 'Mindburn-Labs'"
+            " && (inputs.runner == 'mindburn-ci-amd64' && 'mindburn-ci-amd64' || 'mindburn-ci-arm64')"
+            " || 'ubuntu-latest' }}\n",
             workflow,
         )
         self.assertIn("        required: true\n", workflow)
@@ -587,6 +599,9 @@ class LaneGateTest(unittest.TestCase):
         for env, expected in (
             ({"GATE_RUNNER": "ubuntu-latest"}, 0),
             (scale_set, 0),
+            (scale_set | {"GATE_RUNNER": "mindburn-ci-arm64"}, 0),
+            (scale_set | {"GATE_RUNNER": "mindburn-ci-amd64"}, 0),
+            (scale_set | {"GATE_RUNNER": "mindburn-ci-riscv"}, 1),
             (scale_set | {"EXECUTION_ENVIRONMENT": "github-hosted"}, 1),
             (scale_set | {"REPOSITORY_PRIVATE": "false"}, 1),
             (scale_set | {"GITHUB_REPOSITORY": "fork/app-helm-console"}, 1),
