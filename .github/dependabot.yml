@@ -1,13 +1,15 @@
+# One weekly pull request for every package manager (Mindburn-Labs/helm-tracker#278).
+# Security updates are not grouped with it and still arrive as they are found.
 version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
+multi-ecosystem-groups:
+  weekly:
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
     commit-message:
       prefix: ci
       include: scope
-    groups:
-      patch-and-minor:
-        update-types: [patch, minor]
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ['*']
+    multi-ecosystem-group: weekly
