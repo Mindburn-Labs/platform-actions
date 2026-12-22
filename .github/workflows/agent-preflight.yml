@@ -105,7 +105,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if git ls-files | grep -q '^\.codegraph/'; then
+          if [ -n "$(git ls-files -- .codegraph/)" ]; then
             echo "::error::.codegraph/ must not be committed"
             exit 1
           fi
