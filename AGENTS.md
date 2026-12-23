@@ -23,5 +23,7 @@ which has no known callers.
   `v2.x.y` tag at the merge commit, then verify the remote tag object and its peeled commit.
   Callers pin the newest full version (`git tag --sort=-v:refname`) through their own
   PRs.
-- Never move a published tag, the legacy `v2` included. A breaking input, secret,
-  output or job-name change needs a new major version and a caller migration.
+- Never bypass a check, force-push or delete `main`, or move a published tag, the legacy
+  `v2` included.
+- A breaking input, secret, output or job-name change needs a new major version and a
+  caller migration.
