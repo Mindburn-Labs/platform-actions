@@ -146,7 +146,7 @@ jobs:
           PY
       - name: Upload only the bound raw JSON
         id: upload
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.raw.outputs.name }}
           path: ${{ runner.temp }}/RC-04.raw.json
@@ -189,7 +189,7 @@ jobs:
               out.write('name=' + metadata['attestation_artifact_name'] + '\n')
           PY
       - name: Upload record and detached signature after raw verification
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.attest.outputs.name }}
           path: |
